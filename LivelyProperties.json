@@ -1,0 +1,121 @@
+{
+  "beamCount": {
+    "max": 16,
+    "min": 1,
+    "step": 1,
+    "text": "Beam Count",
+    "type": "slider",
+    "help": "Number of laser beams in the scene",
+    "value": 6
+  },
+  "beamColorMode": {
+    "type": "dropdown",
+    "value": 1,
+    "text": "Beam Color Mode",
+    "help": "How beam colors are assigned",
+    "items": [
+      "Single Color",
+      "Multi-color",
+      "Random Cycle"
+    ]
+  },
+  "primaryColor": {
+    "type": "color",
+    "text": "Primary Beam Color",
+    "help": "Base color used in Single Color mode",
+    "value": "#00FF88"
+  },
+  "beamWidth": {
+    "max": 5.0,
+    "min": 0.1,
+    "step": 0.1,
+    "text": "Beam Width",
+    "type": "slider",
+    "help": "Thickness of each laser beam",
+    "value": 1.5
+  },
+  "beamSpeed": {
+    "max": 100,
+    "min": 0,
+    "step": 1,
+    "text": "Beam Speed",
+    "type": "slider",
+    "help": "Animation speed of beam sweep and rotation",
+    "value": 50
+  },
+  "fogDensity": {
+    "max": 100,
+    "min": 0,
+    "step": 1,
+    "text": "Fog Density",
+    "type": "slider",
+    "help": "Density of atmospheric fog",
+    "value": 40
+  },
+  "fogColor": {
+    "type": "color",
+    "text": "Fog Color Tint",
+    "help": "Tint color applied to the fog layer",
+    "value": "#1a1a2e"
+  },
+  "audioSensitivity": {
+    "max": 100,
+    "min": 0,
+    "step": 1,
+    "text": "Audio Sensitivity",
+    "type": "slider",
+    "help": "Overall audio reactivity intensity",
+    "value": 70
+  },
+  "bassResponse": {
+    "max": 100,
+    "min": 0,
+    "step": 1,
+    "text": "Bass Response",
+    "type": "slider",
+    "help": "How strongly bass frequencies drive beam intensity",
+    "value": 80
+  },
+  "bloomIntensity": {
+    "max": 100,
+    "min": 0,
+    "step": 1,
+    "text": "Bloom Intensity",
+    "type": "slider",
+    "help": "Glow and bloom post-processing strength",
+    "value": 60
+  },
+  "preset": {
+    "type": "dropdown",
+    "value": 0,
+    "text": "Preset",
+    "help": "Quick-load preset configurations",
+    "items": [
+      "Concert",
+      "Nightclub",
+      "Ambient",
+      "Rave"
+    ]
+  },
+  "strobeOnBeat": {
+    "type": "checkbox",
+    "text": "Strobe on Beat",
+    "help": "Flash beams on detected audio beats",
+    "value": true
+  },
+  "backgroundColor": {
+    "type": "color",
+    "text": "Background Color",
+    "help": "Scene background color",
+    "value": "#000000"
+  },
+  "beamOriginHeight": {
+    "max": 100,
+    "min": 0,
+    "step": 1,
+    "text": "Beam Origin Height",
+    "type": "slider",
+    "help": "Vertical position of laser source points",
+    "value": 80
+  }
+}

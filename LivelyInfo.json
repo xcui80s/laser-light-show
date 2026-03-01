@@ -1,0 +1,14 @@
+{
+  "AppVersion": "2.0.0.0",
+  "Title": "Laser Light Show",
+  "Thumbnail": "preview.png",
+  "Preview": "preview.gif",
+  "Desc": "An immersive laser light show wallpaper with volumetric fog and audio reactivity. Multiple laser beams sweep through atmospheric haze, pulsing and reacting to your system audio in real time.",
+  "Author": "Laser Light Show Project",
+  "License": "GPL-3.0",
+  "Type": 1,
+  "FileName": "index.html",
+  "Arguments": "--audio",
+  "Contact": "",
+  "IsAbsolutePath": false
+}

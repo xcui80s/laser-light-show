@@ -1,0 +1,13 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Distribution artifacts
+*.zip
+
+# IDE
+.vscode/
+.idea/
+
+# Claude Code
+.claude/

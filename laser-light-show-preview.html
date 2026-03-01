@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Laser Light Show — Preview</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;overflow:hidden;background:#000}
+canvas{display:block;width:100%;height:100%}
+#info{position:fixed;bottom:16px;left:16px;color:rgba(255,255,255,0.4);font:12px/1.4 monospace;pointer-events:none;z-index:10}
+#controls{position:fixed;top:16px;right:16px;z-index:10;display:flex;flex-direction:column;gap:6px}
+#controls button{background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);color:#fff;padding:6px 14px;border-radius:4px;cursor:pointer;font:12px monospace;transition:background 0.2s}
+#controls button:hover{background:rgba(255,255,255,0.18)}
+#controls button.active{background:rgba(0,255,136,0.2);border-color:rgba(0,255,136,0.4)}
+</style>
+</head>
+<body>
+<div id="info">LASER LIGHT SHOW — Preview Mode (simulated audio)<br>Click preset buttons to switch modes</div>
+<div id="controls">
+  <button onclick="switchPreset(0)" class="active" id="p0">Concert</button>
+  <button onclick="switchPreset(1)" id="p1">Nightclub</button>
+  <button onclick="switchPreset(2)" id="p2">Ambient</button>
+  <button onclick="switchPreset(3)" id="p3">Rave</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ===== AUDIO PROCESSOR =====
+class AudioProcessor{constructor(){this.bands={bass:{start:0,end:15},mid:{start:16,end:63},high:{start:64,end:127}};this.smoothBass=0;this.smoothMid=0;this.smoothHigh=0;this.smoothOverall=0;this.beatThreshold=0.35;this.beatDecay=0.98;this.beatEnergy=0;this.lastBeatTime=0;this.beatCooldown=120;this.isBeat_=false;this.smoothUp=0.3;this.smoothDown=0.08;this.bandValues=new Float32Array(128);this.sensitivity=1.0;this.bassMultiplier=1.0;this.energyHistory=[];this.historySize=30}
+update(a){if(!a||!a.length)return;const now=performance.now();for(let i=0;i<Math.min(a.length,128);i++){const t=Math.max(0,a[i])*this.sensitivity,c=this.bandValues[i];this.bandValues[i]=t>c?c+(t-c)*this.smoothUp:c+(t-c)*this.smoothDown}const rb=this._ba(this.bands.bass)*this.bassMultiplier,rm=this._ba(this.bands.mid),rh=this._ba(this.bands.high),ro=rb*0.5+rm*0.3+rh*0.2;this.smoothBass=this._as(this.smoothBass,rb);this.smoothMid=this._as(this.smoothMid,rm);this.smoothHigh=this._as(this.smoothHigh,rh);this.smoothOverall=this._as(this.smoothOverall,ro);this._db(rb,now)}
+_ba(b){let s=0;const c=b.end-b.start+1;for(let i=b.start;i<=b.end;i++)s+=this.bandValues[i];return s/c}
+_as(c,t){return c+(t-c)*(t>c?this.smoothUp:this.smoothDown)}
+_db(e,now){this.energyHistory.push(e);if(this.energyHistory.length>this.historySize)this.energyHistory.shift();const avg=this.energyHistory.reduce((a,b)=>a+b,0)/this.energyHistory.length,d=e-avg;this.isBeat_=false;if(d>this.beatThreshold&&(now-this.lastBeatTime)>this.beatCooldown){this.isBeat_=true;this.lastBeatTime=now;this.beatEnergy=1.0}this.beatEnergy*=this.beatDecay;if(this.beatEnergy<0.01)this.beatEnergy=0}
+getBass(){return this.smoothBass}getMid(){return this.smoothMid}getHigh(){return this.smoothHigh}getOverall(){return this.smoothOverall}isBeatDetected(){return this.isBeat_}getBeatEnergy(){return this.beatEnergy}setSensitivity(v){this.sensitivity=v}setBassResponse(v){this.bassMultiplier=v}}
+
+// ===== PRESETS =====
+const PRESETS={Concert:{beamCount:6,beamWidth:1.5,beamSpeed:50,fogDensity:40,audioSensitivity:70,bassResponse:80,bloomIntensity:60,strobeOnBeat:true,beamColorMode:1,beamOriginHeight:80,colors:['#00ff88','#ff3366','#3366ff','#ffcc00','#ff6600','#cc33ff']},Nightclub:{beamCount:10,beamWidth:0.8,beamSpeed:75,fogDensity:60,audioSensitivity:85,bassResponse:95,bloomIntensity:80,strobeOnBeat:true,beamColorMode:2,beamOriginHeight:90,colors:['#ff00ff','#00ffff','#ff0066','#6600ff','#00ff33','#ff3300']},Ambient:{beamCount:4,beamWidth:2.5,beamSpeed:20,fogDensity:55,audioSensitivity:40,bassResponse:50,bloomIntensity:70,strobeOnBeat:false,beamColorMode:1,beamOriginHeight:70,colors:['#4488ff','#44ffaa','#8844ff','#ff8844']},Rave:{beamCount:14,beamWidth:0.5,beamSpeed:95,fogDensity:35,audioSensitivity:95,bassResponse:100,bloomIntensity:90,strobeOnBeat:true,beamColorMode:2,beamOriginHeight:95,colors:['#ff0000','#00ff00','#0000ff','#ffff00','#ff00ff','#00ffff','#ff4400','#44ff00','#0044ff','#ff0044','#00ff44','#4400ff','#ff8800','#88ff00']}};
+const PRESET_NAMES=['Concert','Nightclub','Ambient','Rave'];
+function getPreset(i){return PRESETS[PRESET_NAMES[i]||'Concert']}
+
+// ===== LASER MANAGER =====
+class LaserManager{
+constructor(scene){this.scene=scene;this.beams=[];this.beamGroup=new THREE.Group();this.scene.add(this.beamGroup);this.beamCount=6;this.beamWidth=1.5;this.beamSpeed=50;this.colorMode=1;this.primaryColor=new THREE.Color('#00ff88');this.originHeight=0.8;this.strobeOnBeat=true;this.defaultColors=['#00ff88','#ff3366','#3366ff','#ffcc00','#ff6600','#cc33ff'];this.currentColors=[...this.defaultColors];this.time=0;this.colorCycleTime=0;this.beamLength=25}
+rebuild(count){this.dispose();this.beamCount=count||this.beamCount;for(let i=0;i<this.beamCount;i++){const b=this._cb(i);this.beams.push(b);this.beamGroup.add(b.group)}}
+_cb(index){const group=new THREE.Group();
+const coreGeo=new THREE.PlaneGeometry(0.02*this.beamWidth,this.beamLength);
+const coreMat=new THREE.ShaderMaterial({uniforms:{uColor:{value:new THREE.Color(this._gbc(index))},uIntensity:{value:1.0},uTime:{value:0},uWidth:{value:this.beamWidth},uOpacity:{value:1.0}},
+vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+fragmentShader:`uniform vec3 uColor;uniform float uIntensity;uniform float uTime;uniform float uWidth;uniform float uOpacity;varying vec2 vUv;
+void main(){float dist=abs(vUv.x-0.5)*2.0;float core=exp(-dist*8.0/uWidth)*1.2;float glow=exp(-dist*2.0/uWidth)*0.5;float lf=mix(1.0,0.2,vUv.y);float fl=0.95+0.05*sin(uTime*15.0+float(gl_FragCoord.x)*0.1);float alpha=(core+glow)*lf*uIntensity*fl*uOpacity;vec3 fc=uColor*(core*2.0+glow)*uIntensity;gl_FragColor=vec4(fc,alpha);}`,
+transparent:true,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,depthWrite:false});
+const coreMesh=new THREE.Mesh(coreGeo,coreMat);coreMesh.position.y=this.beamLength/2;group.add(coreMesh);
+const glowGeo=new THREE.PlaneGeometry(0.15*this.beamWidth,this.beamLength);
+const glowMat=coreMat.clone();glowMat.uniforms={uColor:{value:coreMat.uniforms.uColor.value.clone()},uIntensity:{value:0.4},uTime:{value:0},uWidth:{value:this.beamWidth*3},uOpacity:{value:0.6}};
+const glowMesh=new THREE.Mesh(glowGeo,glowMat);glowMesh.position.y=this.beamLength/2;group.add(glowMesh);
+const glow2=new THREE.Mesh(glowGeo.clone(),glowMat.clone());glow2.position.y=this.beamLength/2;glow2.rotation.y=Math.PI/2;
+glow2.material.uniforms={uColor:{value:coreMat.uniforms.uColor.value.clone()},uIntensity:{value:0.3},uTime:{value:0},uWidth:{value:this.beamWidth*3},uOpacity:{value:0.4}};group.add(glow2);
+const sMat=new THREE.SpriteMaterial({color:coreMat.uniforms.uColor.value,blending:THREE.AdditiveBlending,transparent:true,opacity:0.8});
+const sprite=new THREE.Sprite(sMat);sprite.scale.set(0.4,0.4,1);group.add(sprite);
+const spread=12;const x=(index/Math.max(1,this.beamCount-1)-0.5)*spread;const y=3+this.originHeight*5;
+group.position.set(x,y,0);group.rotation.z=Math.PI;group.rotation.x=(Math.random()-0.5)*0.3;
+return{group,coreMesh,glowMesh,glow2Mesh:glow2,sourceSprite:sprite,coreMaterial:coreMat,glowMaterial:glowMat,index,
+baseAngleX:(Math.random()-0.5)*0.8,baseAngleZ:Math.PI+(index/Math.max(1,this.beamCount-1)-0.5)*0.6,
+sweepPhase:Math.random()*Math.PI*2,sweepAmplitudeX:0.3+Math.random()*0.4,sweepAmplitudeZ:0.2+Math.random()*0.5,
+sweepFreqX:0.3+Math.random()*0.5,sweepFreqZ:0.2+Math.random()*0.4,colorPhase:Math.random()*Math.PI*2}}
+_gbc(i){if(this.colorMode===0)return'#'+this.primaryColor.getHexString();return this.currentColors[i%this.currentColors.length]}
+update(dt,audio){const sf=this.beamSpeed/50;this.time+=dt*sf;this.colorCycleTime+=dt;
+const bass=audio?audio.getBass():0,mid=audio?audio.getMid():0,high=audio?audio.getHigh():0,beat=audio?audio.getBeatEnergy():0,isB=audio?audio.isBeatDetected():false;
+for(let i=0;i<this.beams.length;i++){const b=this.beams[i],t=this.time;
+const mb=1+mid*2;const sx=b.baseAngleX+Math.sin(t*b.sweepFreqX+b.sweepPhase)*b.sweepAmplitudeX*mb;
+const sz=b.baseAngleZ+Math.sin(t*b.sweepFreqZ+b.sweepPhase*1.3)*b.sweepAmplitudeZ*mb;
+b.group.rotation.x=sx;b.group.rotation.z=sz;
+const bi=0.4+bass*1.5;const sf2=(this.strobeOnBeat&&isB)?2.0:0;const intensity=Math.min(2.5,bi+sf2+beat*0.8);
+b.coreMaterial.uniforms.uIntensity.value=intensity;b.coreMaterial.uniforms.uTime.value=this.time;
+b.glowMaterial.uniforms.uIntensity.value=intensity*0.5;b.glowMaterial.uniforms.uTime.value=this.time;
+b.glow2Mesh.material.uniforms.uIntensity.value=intensity*0.35;b.glow2Mesh.material.uniforms.uTime.value=this.time;
+b.sourceSprite.material.opacity=Math.min(1,0.5+intensity*0.3);b.sourceSprite.scale.setScalar(0.3+intensity*0.15);
+if(this.colorMode===2){const h=(this.colorCycleTime*0.1+i*0.15)%1;const c=new THREE.Color().setHSL(h,1,0.5);
+b.coreMaterial.uniforms.uColor.value.copy(c);b.glowMaterial.uniforms.uColor.value.copy(c);b.glow2Mesh.material.uniforms.uColor.value.copy(c);b.sourceSprite.material.color.copy(c)}
+if(high>0.3){b.group.rotation.x+=(Math.random()-0.5)*high*0.05;b.group.rotation.z+=(Math.random()-0.5)*high*0.05}}}
+updateColors(c){this.currentColors=c||this.defaultColors;for(let i=0;i<this.beams.length;i++){if(this.colorMode!==2){const col=new THREE.Color(this._gbc(i));this.beams[i].coreMaterial.uniforms.uColor.value.copy(col);this.beams[i].glowMaterial.uniforms.uColor.value.copy(col);this.beams[i].glow2Mesh.material.uniforms.uColor.value.copy(col);this.beams[i].sourceSprite.material.color.copy(col)}}}
+setBeamWidth(w){this.beamWidth=w;for(const b of this.beams){b.coreMaterial.uniforms.uWidth.value=w;b.glowMaterial.uniforms.uWidth.value=w*3;b.glow2Mesh.material.uniforms.uWidth.value=w*3}}
+setOriginHeight(h){this.originHeight=h/100;const spread=12;for(let i=0;i<this.beams.length;i++){const x=(i/Math.max(1,this.beamCount-1)-0.5)*spread;const y=3+this.originHeight*5;this.beams[i].group.position.set(x,y,0)}}
+getBeamData(){return this.beams.map(b=>({position:b.group.position,rotation:b.group.rotation,color:b.coreMaterial.uniforms.uColor.value,intensity:b.coreMaterial.uniforms.uIntensity.value}))}
+dispose(){for(const b of this.beams){b.coreMesh.geometry.dispose();b.coreMaterial.dispose();b.glowMesh.geometry.dispose();b.glowMaterial.dispose();b.glow2Mesh.geometry.dispose();b.glow2Mesh.material.dispose();b.sourceSprite.material.dispose();this.beamGroup.remove(b.group)}this.beams=[]}}
+
+// ===== FOG RENDERER =====
+class FogRenderer{
+constructor(scene,camera){this.scene=scene;this.camera=camera;this.density=0.4;this.fogColor=new THREE.Color('#1a1a2e');this.time=0;this._createParticles();this._createOverlay()}
+_createParticles(){const n=200;const geo=new THREE.BufferGeometry();const pos=new Float32Array(n*3),sizes=new Float32Array(n),opac=new Float32Array(n),spd=new Float32Array(n);
+for(let i=0;i<n;i++){pos[i*3]=(Math.random()-0.5)*20;pos[i*3+1]=Math.random()*8-1;pos[i*3+2]=(Math.random()-0.5)*15;sizes[i]=2+Math.random()*5;opac[i]=0.02+Math.random()*0.06;spd[i]=0.5+Math.random()*1.5}
+geo.setAttribute('position',new THREE.BufferAttribute(pos,3));geo.setAttribute('aSize',new THREE.BufferAttribute(sizes,1));geo.setAttribute('aOpacity',new THREE.BufferAttribute(opac,1));geo.setAttribute('aSpeed',new THREE.BufferAttribute(spd,1));
+this.fogMat=new THREE.ShaderMaterial({uniforms:{uTime:{value:0},uDensity:{value:this.density},uFogColor:{value:this.fogColor},uBeamColor1:{value:new THREE.Color(1,1,1)},uBeamColor2:{value:new THREE.Color(1,1,1)},uBeamColor3:{value:new THREE.Color(1,1,1)},uAudioBass:{value:0},uAudioMid:{value:0}},
+vertexShader:`attribute float aSize;attribute float aOpacity;attribute float aSpeed;uniform float uTime;uniform float uDensity;uniform float uAudioBass;varying float vOpacity;varying vec3 vWorldPos;
+void main(){vec3 pos=position;float drift=uTime*aSpeed*0.05;pos.x+=sin(drift+position.y*0.5)*1.5;pos.y+=sin(drift*0.7+position.x*0.3)*0.5;pos.z+=cos(drift*0.5+position.z*0.2)*1.0;
+pos.x+=sin(uTime*2.0+position.y)*uAudioBass*0.5;pos.x=mod(pos.x+10.0,20.0)-10.0;pos.y=mod(pos.y+1.0,9.0)-1.0;pos.z=mod(pos.z+7.5,15.0)-7.5;
+vWorldPos=pos;vOpacity=aOpacity*uDensity;vec4 mv=modelViewMatrix*vec4(pos,1.0);gl_PointSize=aSize*(300.0/-mv.z)*(1.0+uAudioBass*0.5);gl_Position=projectionMatrix*mv;}`,
+fragmentShader:`uniform vec3 uFogColor;uniform vec3 uBeamColor1;uniform vec3 uBeamColor2;uniform vec3 uBeamColor3;uniform float uAudioBass;uniform float uDensity;varying float vOpacity;varying vec3 vWorldPos;
+void main(){vec2 c=gl_PointCoord-0.5;float d=length(c);if(d>0.5)discard;float a=smoothstep(0.5,0.1,d)*vOpacity;
+vec3 sc=uFogColor;float s1=max(0.0,1.0-length(vWorldPos.xz-vec2(-3.0,0.0))*0.15);float s2=max(0.0,1.0-length(vWorldPos.xz)*0.15);float s3=max(0.0,1.0-length(vWorldPos.xz-vec2(3.0,0.0))*0.15);
+sc+=uBeamColor1*s1*0.3*(1.0+uAudioBass);sc+=uBeamColor2*s2*0.3*(1.0+uAudioBass);sc+=uBeamColor3*s3*0.3*(1.0+uAudioBass);gl_FragColor=vec4(sc,a);}`,
+transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,depthTest:false});
+this.fogPts=new THREE.Points(geo,this.fogMat);this.scene.add(this.fogPts)}
+_createOverlay(){const geo=new THREE.PlaneGeometry(2,2);this.overlayMat=new THREE.ShaderMaterial({uniforms:{uTime:{value:0},uDensity:{value:this.density},uFogColor:{value:this.fogColor},uAudioBass:{value:0},uAudioMid:{value:0}},
+vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.999,1.0);}',
+fragmentShader:`uniform float uTime;uniform float uDensity;uniform vec3 uFogColor;uniform float uAudioBass;uniform float uAudioMid;varying vec2 vUv;
+float hash21(vec2 p){p=fract(p*vec2(234.34,435.345));p+=dot(p,p+34.23);return fract(p.x*p.y);}
+float noise(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.0-2.0*f);float a=hash21(i);float b=hash21(i+vec2(1.0,0.0));float c=hash21(i+vec2(0.0,1.0));float d=hash21(i+vec2(1.0,1.0));return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}
+float fbm(vec2 p){float v=0.0;float a=0.5;for(int i=0;i<4;i++){v+=a*noise(p);p*=2.0;a*=0.5;}return v;}
+void main(){vec2 uv=vUv;float s=uTime*0.02*(1.0+uAudioMid*0.5);float fog=fbm(uv*3.0+vec2(s,s*0.7));fog+=fbm(uv*6.0-vec2(s*1.3,s*0.5))*0.5;fog*=0.5;fog*=smoothstep(0.0,0.7,1.0-uv.y);fog*=uDensity*0.5;fog*=1.0+uAudioBass*0.3;gl_FragColor=vec4(uFogColor,fog*0.15);}`,
+transparent:true,blending:THREE.NormalBlending,depthWrite:false,depthTest:false});
+this.fogOverlay=new THREE.Mesh(geo,this.overlayMat);this.fogOverlay.renderOrder=999;this.fogOverlay.frustumCulled=false;this.scene.add(this.fogOverlay)}
+update(dt,audio,beamData){this.time+=dt;const bass=audio?audio.getBass():0,mid=audio?audio.getMid():0;
+this.fogMat.uniforms.uTime.value=this.time;this.fogMat.uniforms.uDensity.value=this.density;this.fogMat.uniforms.uAudioBass.value=bass;this.fogMat.uniforms.uAudioMid.value=mid;
+if(beamData&&beamData.length>0){this.fogMat.uniforms.uBeamColor1.value.copy(beamData[0].color).multiplyScalar(beamData[0].intensity);if(beamData.length>1)this.fogMat.uniforms.uBeamColor2.value.copy(beamData[Math.floor(beamData.length/2)].color).multiplyScalar(beamData[Math.floor(beamData.length/2)].intensity);if(beamData.length>2)this.fogMat.uniforms.uBeamColor3.value.copy(beamData[beamData.length-1].color).multiplyScalar(beamData[beamData.length-1].intensity)}
+this.overlayMat.uniforms.uTime.value=this.time;this.overlayMat.uniforms.uDensity.value=this.density;this.overlayMat.uniforms.uAudioBass.value=bass;this.overlayMat.uniforms.uAudioMid.value=mid}
+setDensity(v){this.density=v/100}setFogColor(h){this.fogColor.set(h);this.fogMat.uniforms.uFogColor.value.copy(this.fogColor);this.overlayMat.uniforms.uFogColor.value.copy(this.fogColor)}
+onResize(w,h){}
+dispose(){this.fogPts.geometry.dispose();this.fogMat.dispose();this.scene.remove(this.fogPts);this.fogOverlay.geometry.dispose();this.overlayMat.dispose();this.scene.remove(this.fogOverlay)}}
+
+// ===== AUDIO SIMULATOR =====
+class AudioSimulator{
+constructor(){this.data=new Float32Array(128);this.time=0;this.beatPhase=0;this.bpm=128}
+generate(dt){this.time+=dt;this.beatPhase+=dt*this.bpm/60;
+const beatPulse=Math.pow(Math.max(0,Math.sin(this.beatPhase*Math.PI)),8);
+for(let i=0;i<128;i++){const freq=i/128;
+let val=0;
+// Bass: strong on beat
+if(i<16){val=beatPulse*0.8+Math.sin(this.time*2+i*0.3)*0.15+0.1;val*=1-freq*4}
+// Mid: flowing
+else if(i<64){val=Math.sin(this.time*3+i*0.2)*0.3+0.2+beatPulse*0.2;val*=0.6}
+// High: sparkle
+else{val=Math.random()*0.2+Math.sin(this.time*8+i)*0.1+beatPulse*0.15;val*=0.4}
+this.data[i]=Math.max(0,val+(Math.random()-0.5)*0.05)}
+return this.data}}
+
+// ===== MAIN =====
+let scene,camera,renderer,laserManager,fogRenderer,audioProcessor,audioSim,clock;
+let currentPreset=0;
+
+function init(){
+clock=new THREE.Clock();
+scene=new THREE.Scene();scene.background=new THREE.Color('#000000');
+camera=new THREE.PerspectiveCamera(60,window.innerWidth/window.innerHeight,0.1,100);
+camera.position.set(0,2,10);camera.lookAt(0,3,0);
+renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});
+renderer.setSize(window.innerWidth,window.innerHeight);renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.2;
+document.body.appendChild(renderer.domElement);
+
+audioProcessor=new AudioProcessor();audioSim=new AudioSimulator();
+audioProcessor.setSensitivity(1.4);audioProcessor.setBassResponse(1.6);
+
+laserManager=new LaserManager(scene);
+fogRenderer=new FogRenderer(scene,camera);
+
+applyPreset(0);
+
+// Ground
+const gGeo=new THREE.PlaneGeometry(30,30);
+const gMat=new THREE.ShaderMaterial({uniforms:{uTime:{value:0}},
+vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+fragmentShader:`uniform float uTime;varying vec2 vUv;void main(){float d=length(vUv-0.5);float a=smoothstep(0.5,0.1,d)*0.08;vec2 g=abs(fract(vUv*20.0-0.5)-0.5);float gl2=min(g.x,g.y);float ga=smoothstep(0.02,0.0,gl2)*0.05;gl_FragColor=vec4(vec3(0.15),a+ga);}`,
+transparent:true,blending:THREE.AdditiveBlending,depthWrite:false});
+const ground=new THREE.Mesh(gGeo,gMat);ground.rotation.x=-Math.PI/2;ground.position.y=-1;scene.add(ground);
+
+window.addEventListener('resize',onResize);
+animate()}
+
+function applyPreset(index){
+currentPreset=index;
+const p=getPreset(index);if(!p)return;
+document.querySelectorAll('#controls button').forEach((b,i)=>b.classList.toggle('active',i===index));
+audioProcessor.setSensitivity(p.audioSensitivity/50);audioProcessor.setBassResponse(p.bassResponse/50);
+laserManager.beamSpeed=p.beamSpeed;laserManager.colorMode=p.beamColorMode;laserManager.strobeOnBeat=p.strobeOnBeat;laserManager.currentColors=p.colors;laserManager.setBeamWidth(p.beamWidth);laserManager.rebuild(p.beamCount);
+fogRenderer.setDensity(p.fogDensity)}
+
+function switchPreset(i){applyPreset(i)}
+
+function animate(){
+requestAnimationFrame(animate);
+const dt=clock.getDelta();
+// Simulate audio
+const simData=audioSim.generate(dt);
+audioProcessor.update(simData);
+laserManager.update(dt,audioProcessor);
+const beamData=laserManager.getBeamData();
+fogRenderer.update(dt,audioProcessor,beamData);
+renderer.render(scene,camera)}
+
+function onResize(){
+camera.aspect=window.innerWidth/window.innerHeight;camera.updateProjectionMatrix();
+renderer.setSize(window.innerWidth,window.innerHeight);fogRenderer.onResize(window.innerWidth,window.innerHeight)}
+
+window.addEventListener('DOMContentLoaded',init);
+</script>
+</body>
+</html>
